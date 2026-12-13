@@ -1,0 +1,17 @@
+# systemd unit — starts Chore Quest on boot (Raspberry Pi / Linux).
+# Copy to /etc/systemd/system/ and fix User= and the paths to match your machine.
+[Unit]
+Description=Chore Quest family chore board
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=pi
+WorkingDirectory=/home/pi/juliankimmm/chore-quest
+ExecStart=/usr/bin/node /home/pi/juliankimmm/chore-quest/server.js
+Environment=PORT=3000
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

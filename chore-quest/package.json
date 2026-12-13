@@ -1,0 +1,12 @@
+{
+  "name": "chore-quest",
+  "version": "1.0.0",
+  "description": "A gamified family chore board: points, levels, streaks, bonus quests, a rewards shop and a weekly calendar. Runs on a Raspberry Pi and shows on a Fire TV.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node scripts/test-logic.js"
+  },
+  "engines": { "node": ">=18" },
+  "license": "MIT"
+}
