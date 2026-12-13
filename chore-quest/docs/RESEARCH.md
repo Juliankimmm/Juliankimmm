@@ -56,7 +56,7 @@ This is the most important thing to get right.
 | Small reward for routine jobs | Everyday chores default to **5–10 pts** |
 | Bigger reward for extra effort | **Bonus Quests** default to **15–50 pts**: the "outside the normal list" jobs you asked about |
 | Competence feedback beats control | **Levels, XP bars and badges** show growing skill. XP *never* goes down, even when you spend points |
-| Praise works | Every check-off shows a specific, warm message ("Ava is a real helper! 💪") plus confetti |
+| Praise works | Every check-off shows a specific, warm message ("Ava, you're a real helper.") with a soft chime |
 | Privileges > stuff/money | The sample shop is mostly experiences: pick the movie, choose dinner, a date with a parent |
 | Surprise rewards don't crowd out motivation the way expected ones do | Parents can give **surprise bonus points** ("± Points") for helping without being asked |
 
@@ -103,7 +103,7 @@ Streaks tap into "don't break the chain," which works well. But losing a 20-day 
 crushing. In Chore Quest:
 - Days with **nothing scheduled don't break** a streak.
 - Today is "still in play" until midnight, so your streak doesn't show as broken at breakfast.
-- Parents can fix a forgotten day in **Calendar → (Parent mode) tap a chip**, for the legit "I did it
+- Parents can fix a forgotten day: unlock Parents, open **Calendar**, and select the item, for the legit "I did it
   but forgot to tap" cases.
 
 ## 7. Age-appropriate chores (starter list)
@@ -126,8 +126,8 @@ crushing. In Chore Quest:
    Don't mark a chore "missed" until it's been taught.
 4. **Anchor to routines.** "After breakfast: bed + teeth." Same time, same order. The TV in the
    morning becomes the cue.
-5. **Approve fast.** Thumbs-ups within the same day keep the feedback loop tight (it's the
-   ⏳ → ✅ in the app). If approvals pile up, turn off "Kids need a parent thumbs-up."
+5. **Approve fast.** Thumbs-ups within the same day keep the feedback loop tight (the clock icon
+   turns into a check mark). If approvals pile up, turn off **Require Approval** in Settings.
 6. **Price the shop well.** A typical kid earns about **20–35 pts/day** (≈150–250/week). Price small
    rewards so they're reachable in 2–3 days (50–80), medium ones in about a week (100–150), and one
    "big dream" item at 3–4 weeks (300+) to practice saving.

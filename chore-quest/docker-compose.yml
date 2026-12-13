@@ -1,0 +1,12 @@
+# docker compose up -d   →   open http://<your-NAS-IP>:3000
+services:
+  chore-quest:
+    build: .
+    container_name: chore-quest
+    restart: unless-stopped
+    ports:
+      - "3000:3000"            # change the left number if 3000 is taken on your NAS
+    environment:
+      - TZ=America/New_York    # your time zone, so backups roll over at your midnight
+    volumes:
+      - ./data:/data           # the family's data + daily backups live here; include it in NAS backups

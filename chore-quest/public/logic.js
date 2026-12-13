@@ -61,33 +61,33 @@
   function defaultState(today) {
     today = today || ymd(new Date());
     const kids = [
-      { id: 'kid_a', name: 'Ava', avatar: '🦄', color: '#ff6fb5', createdOn: today },
-      { id: 'kid_b', name: 'Max', avatar: '🦖', color: '#3cb4ff', createdOn: today },
+      { id: 'kid_a', name: 'Ava', color: '#FF2D55', createdOn: today },
+      { id: 'kid_b', name: 'Max', color: '#007AFF', createdOn: today },
     ];
     const both = kids.map(k => k.id);
     const c = (id, title, icon, points, type, repeat, extra) =>
       Object.assign({ id, title, icon, points, type, repeat, days: [], date: null, assignees: both, createdOn: today, archived: false }, extra);
     const chores = [
-      c('ch_bed', 'Make your bed', '🛏️', 5, 'routine', 'daily'),
-      c('ch_teeth', 'Brush teeth (AM + PM)', '🪥', 5, 'routine', 'daily'),
-      c('ch_toys', 'Tidy your room', '🧸', 10, 'routine', 'weekly', { days: [3, 6] }),
-      c('ch_table', 'Set the table', '🍽️', 10, 'routine', 'weekly', { days: [1, 3, 5], assignees: ['kid_a'] }),
-      c('ch_pet', 'Feed the pet', '🐶', 10, 'routine', 'weekly', { days: [2, 4, 6], assignees: ['kid_b'] }),
-      c('ch_read', 'Read for 20 minutes', '📚', 10, 'routine', 'weekly', { days: [1, 2, 3, 4, 5] }),
+      c('ch_bed', 'Make your bed', 'bed-double', 5, 'routine', 'daily'),
+      c('ch_teeth', 'Brush teeth, morning and night', 'toothbrush', 5, 'routine', 'daily'),
+      c('ch_toys', 'Tidy your room', 'sparkles', 10, 'routine', 'weekly', { days: [3, 6] }),
+      c('ch_table', 'Set the table', 'utensils', 10, 'routine', 'weekly', { days: [1, 3, 5], assignees: ['kid_a'] }),
+      c('ch_pet', 'Feed the dog', 'dog', 10, 'routine', 'weekly', { days: [2, 4, 6], assignees: ['kid_b'] }),
+      c('ch_read', 'Read for 20 minutes', 'book-open', 10, 'routine', 'weekly', { days: [1, 2, 3, 4, 5] }),
       // Bonus quests: extra jobs outside the normal list, worth more, first come first served.
-      c('q_car', 'Help wash the car', '🚗', 30, 'bonus', 'weekly', { days: [0, 6], assignees: [] }),
-      c('q_laundry', 'Fold a load of laundry', '👕', 20, 'bonus', 'daily', { assignees: [] }),
-      c('q_groceries', 'Unload the groceries', '🛒', 15, 'bonus', 'weekly', { days: [0, 3], assignees: [] }),
-      c('q_leaves', 'Rake the leaves', '🍂', 40, 'bonus', 'weekly', { days: [6], assignees: [] }),
+      c('q_car', 'Help wash the car', 'car', 30, 'bonus', 'weekly', { days: [0, 6], assignees: [] }),
+      c('q_laundry', 'Fold a load of laundry', 'shirt', 20, 'bonus', 'daily', { assignees: [] }),
+      c('q_groceries', 'Unload the groceries', 'shopping-cart', 15, 'bonus', 'weekly', { days: [0, 3], assignees: [] }),
+      c('q_leaves', 'Rake the leaves', 'leaf', 40, 'bonus', 'weekly', { days: [6], assignees: [] }),
     ];
     const r = (id, title, icon, cost) => ({ id, title, icon, cost });
     const rewards = [
-      r('rw_movie', 'Pick the family movie', '🎬', 50),
-      r('rw_screen', '30 min extra screen time', '🎮', 60),
-      r('rw_late', 'Stay up 30 min late', '🌙', 80),
-      r('rw_dinner', 'Choose what\'s for dinner', '🍕', 100),
-      r('rw_date', 'Ice cream date with a parent', '🍦', 150),
-      r('rw_toy', 'Pick a small toy', '🎁', 300),
+      r('rw_movie', 'Pick the family movie', 'film', 50),
+      r('rw_screen', '30 minutes of extra screen time', 'gamepad-2', 60),
+      r('rw_late', 'Stay up 30 minutes late', 'moon', 80),
+      r('rw_dinner', 'Choose what\'s for dinner', 'pizza', 100),
+      r('rw_date', 'Ice cream date with a parent', 'ice-cream-cone', 150),
+      r('rw_toy', 'Pick a small toy', 'gift', 300),
     ];
     return {
       version: 1,
@@ -97,7 +97,8 @@
         requireApproval: true,   // kids' check-offs wait for a parent "thumbs up"
         fullClearBonus: 5,       // extra points for finishing ALL of today's chores
         sound: true,
-        familyGoal: { title: 'Family Pizza Night', icon: '🍕', target: 250 },
+        familyGoal: { title: 'Family Pizza Night', icon: 'pizza', target: 250 },
+        theme: 'auto',           // 'auto' | 'light' | 'dark'  (TV defaults to dark)
       },
       kids, chores, rewards,
       log: [],          // { id, choreId, kidId, date, status: 'pending'|'approved', points, ts }
@@ -195,14 +196,14 @@
     const weekQuests = approved.filter(e => inWeek(e) && (state.chores.find(ch => ch.id === e.choreId) || {}).type === 'bonus').length;
 
     const badges = [];
-    if (approved.length >= 1) badges.push({ icon: '🌱', name: 'First Step', desc: 'Finished a first chore' });
-    if (streak >= 3) badges.push({ icon: '🔥', name: 'On Fire', desc: '3-day streak' });
-    if (streak >= 7) badges.push({ icon: '☄️', name: 'Unstoppable', desc: '7-day streak' });
-    if (streak >= 30) badges.push({ icon: '🌋', name: 'Volcano', desc: '30-day streak' });
-    if (questsDone >= 5) badges.push({ icon: '🗺️', name: 'Quest Seeker', desc: '5 bonus quests' });
-    if (questsDone >= 25) badges.push({ icon: '🏰', name: 'Quest Master', desc: '25 bonus quests' });
-    if (clearDates.length >= 10) badges.push({ icon: '💯', name: 'Clean Sweep', desc: '10 full-clear days' });
-    if (xp >= 1000) badges.push({ icon: '👑', name: 'Royalty', desc: '1,000 lifetime XP' });
+    if (approved.length >= 1) badges.push({ icon: 'sprout', name: 'First Step', desc: 'Finished a first chore' });
+    if (streak >= 3) badges.push({ icon: 'flame', name: 'On Fire', desc: '3-day streak' });
+    if (streak >= 7) badges.push({ icon: 'rocket', name: 'Unstoppable', desc: '7-day streak' });
+    if (streak >= 30) badges.push({ icon: 'medal', name: 'Marathon', desc: '30-day streak' });
+    if (questsDone >= 5) badges.push({ icon: 'zap', name: 'Quest Seeker', desc: '5 bonus quests' });
+    if (questsDone >= 25) badges.push({ icon: 'crown', name: 'Quest Master', desc: '25 bonus quests' });
+    if (clearDates.length >= 10) badges.push({ icon: 'sparkles', name: 'Clean Sweep', desc: '10 full-clear days' });
+    if (xp >= 1000) badges.push({ icon: 'trophy', name: 'Thousand Club', desc: '1,000 lifetime XP' });
 
     return {
       xp, coins, level: levelInfo(xp), streak, weekPoints, weekAssigned, weekDone,
@@ -312,7 +313,7 @@
       case 'upsertKid': {
         const k = p.kid || {};
         if (!String(k.name || '').trim()) fail('Every hero needs a name!');
-        const clean = { name: String(k.name).trim().slice(0, 20), avatar: k.avatar || '🙂', color: k.color || '#7c5cff' };
+        const clean = { name: String(k.name).trim().slice(0, 20), color: k.color || '#007AFF' };
         const existing = state.kids.find(x => x.id === k.id);
         if (existing) Object.assign(existing, clean);
         else {
@@ -337,7 +338,7 @@
         if (repeat === 'weekly' && !(c.days || []).length) fail('Pick at least one day of the week.');
         if (repeat === 'once' && !c.date) fail('Pick a date for this one-time chore.');
         const clean = {
-          title: String(c.title).trim().slice(0, 40), icon: c.icon || '⭐', points,
+          title: String(c.title).trim().slice(0, 40), icon: c.icon || 'star', points,
           type: c.type === 'bonus' ? 'bonus' : 'routine', repeat,
           days: repeat === 'weekly' ? c.days.map(Number) : [], date: repeat === 'once' ? c.date : null,
           assignees: Array.isArray(c.assignees) ? c.assignees : [],
@@ -356,7 +357,7 @@
       case 'upsertReward': {
         const r = p.reward || {};
         if (!String(r.title || '').trim()) fail('Give the reward a name.');
-        const clean = { title: String(r.title).trim().slice(0, 40), icon: r.icon || '🎁', cost: Math.max(1, Math.round(Number(r.cost) || 1)) };
+        const clean = { title: String(r.title).trim().slice(0, 40), icon: r.icon || 'gift', cost: Math.max(1, Math.round(Number(r.cost) || 1)) };
         const existing = state.rewards.find(x => x.id === r.id);
         if (existing) Object.assign(existing, clean);
         else state.rewards.push(Object.assign({ id: uid('rw') }, clean));
