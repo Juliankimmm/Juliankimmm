@@ -9,7 +9,12 @@
   const clone = o => JSON.parse(JSON.stringify(o));
   const today = () => L.ymd(new Date());
   const LOCAL_KEY = 'chorequest-state-v1';
-  const isTV = new URLSearchParams(location.search).get('tv') === '1';
+  const TOKEN_KEY = 'chorequest-parent-token';
+  const params = new URLSearchParams(location.search);
+  const isTV = params.get('tv') === '1';           // big-screen display (Fire TV / monitor)
+  const rotate = params.get('rotate') === '1';     // display cycles Today → Calendar → Standings when idle
+  const clientId = Math.random().toString(36).slice(2, 10);
+  const isPhone = /iPhone|Android.+Mobile/i.test(navigator.userAgent);
 
   let state = null;
   let mode = 'local';           // 'server' = shared family board, 'local' = this device only
@@ -21,10 +26,19 @@
   let lastRenderedDay = today();
   let lastInput = Date.now();
   let justDone = null;          // focus key of a row that was just checked (for a little pop)
+  // Parent sign-in (server mode). A remembered phone keeps its token; shared screens keep it in memory only.
+  let token = localStorage.getItem(TOKEN_KEY) || '';
+  let remembered = !!token;
+  let serverParent = false;
+  let rememberChoice = isPhone && !isTV;
+  let sessions = null, sessionsLoading = false, pinBusy = false;
+  let es = null, lastPoll = 0, lastRotate = Date.now();
 
   const kidById = id => state.kids.find(k => k.id === id);
   const choreById = id => state.chores.find(c => c.id === id);
-  const isParent = () => Date.now() < parentUntil;
+  const isParent = () => mode === 'server' ? serverParent && (remembered || Date.now() < parentUntil) : Date.now() < parentUntil;
+  const pinLen = () => mode === 'server' ? (state.settings.pinLength || 4) : String(state.settings.parentPin || '1234').length;
+  const pinIsDefault = () => mode === 'server' ? !!state.settings.pinIsDefault : String(state.settings.parentPin || '1234') === '1234';
   const fmtDay = (s, opts) => L.parseYmd(s).toLocaleDateString(undefined, opts || { weekday: 'short', month: 'short', day: 'numeric' });
   const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
@@ -53,19 +67,23 @@
   async function boot() {
     if (isTV) document.documentElement.classList.add('tv');
     try {
-      const r = await fetch('api/state', { cache: 'no-store' });
-      if (r.ok) { state = (await r.json()).state; mode = 'server'; }
+      const r = await api('api/state');
+      if (r.ok) { const d = await r.json(); state = d.state; mode = 'server'; setParent(d.parent); }
     } catch (_) { /* no server — fine */ }
     if (!state) {
       mode = 'local';
-      try { state = JSON.parse(localStorage.getItem(LOCAL_KEY)); } catch (_) { state = null; }
+      try { state = L.migrate(JSON.parse(localStorage.getItem(LOCAL_KEY))); } catch (_) { state = null; }
       if (!state) { state = L.defaultState(today()); saveLocal(); }
     }
     const hashView = location.hash.slice(1);
     if (VIEWS[hashView]) view = hashView;
     history.replaceState({ view }, '', '#' + view);
     render();
+    if (mode === 'server') connectEvents();
     setInterval(tick, 3000);
+    // Browsers only allow sound after the first tap/keypress on a page.
+    const unlockAudio = () => { try { audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)(); audioCtx.resume(); } catch (_) { /* ignore */ } };
+    ['pointerdown', 'keydown'].forEach(t => document.addEventListener(t, unlockAudio, { once: true }));
     if (window.matchMedia) {
       const mq = window.matchMedia('(prefers-color-scheme: dark)');
       if (mq.addEventListener) mq.addEventListener('change', applyTheme); else if (mq.addListener) mq.addListener(applyTheme);
@@ -82,17 +100,66 @@
     if (meta) meta.content = dark ? '#161617' : '#f5f5f7';
   }
 
-  async function tick() {
-    if (mode === 'server') {
-      try {
-        const r = await fetch('api/state?v=' + state.version, { cache: 'no-store' });
-        if (r.status === 200) { state = (await r.json()).state; render(); }
-      } catch (_) { /* offline for a moment */ }
+  function api(path, opts) {
+    opts = opts || {};
+    const headers = { 'X-Client-Id': clientId };
+    if (opts.body) headers['Content-Type'] = 'application/json';
+    if (token) headers.Authorization = 'Bearer ' + token;
+    return fetch(path, Object.assign({ cache: 'no-store' }, opts, { headers }));
+  }
+  function setParent(flag) {
+    serverParent = !!flag;
+    if (!flag && token) { token = ''; remembered = false; localStorage.removeItem(TOKEN_KEY); sessions = null; }
+  }
+  async function refresh() {
+    lastPoll = Date.now();
+    try {
+      const r = await api('api/state?v=' + state.version);
+      if (r.status === 200) { const d = await r.json(); state = d.state; setParent(d.parent); render(); }
+    } catch (_) { /* offline for a moment */ }
+  }
+  // Live updates: the server pushes a note whenever anything changes, so a tap on a phone shows on the TV right away.
+  function connectEvents() {
+    if (!window.EventSource) return;
+    es = new EventSource('api/events');
+    es.onmessage = async e => {
+      let d; try { d = JSON.parse(e.data); } catch (_) { return; }
+      if (d.version !== state.version) await refresh();
+      if (d.origin && d.origin !== clientId) remoteEvent(d);
+    };
+  }
+  function remoteEvent(d) {
+    if (d.type === 'complete' && d.entry && d.entry.date === today()) {
+      const chore = choreById(d.entry.choreId), kid = kidById(d.entry.kidId);
+      if (!chore || !kid) return;
+      if (isTV) celebrate(chore, kid, d.fullClear);
+      else toast(`${kid.name} completed ${chore.title}`, 'good');
+    } else if (d.type === 'redeem' && d.redemption && isTV) {
+      const kid = kidById(d.redemption.kidId);
+      if (kid) hud(d.redemption.title, `${kid.name} redeemed a reward`, 'gift', 'var(--purple)', true);
     }
+  }
+
+  async function tick() {
+    // With live updates connected, poll only as a slow safety net.
+    if (mode === 'server' && !(es && es.readyState === 1 && Date.now() - lastPoll < 15000)) await refresh();
     if (today() !== lastRenderedDay) render(); // midnight rollover
-    // Idle for 3 minutes → lock parent mode and return to Today (good for a wall screen or TV).
-    if (Date.now() - lastInput > 180000 && (view !== 'today' || isParent()) && $('#modal').hidden) {
-      parentUntil = 0; go('today');
+    const idle = Date.now() - lastInput;
+    if (!$('#modal').hidden) return;
+    if (rotate && idle > 60000) {
+      // Hands-free display: cycle the main screens every 30 seconds.
+      if (Date.now() - lastRotate > 30000) {
+        const order = ['today', 'calendar', 'leaders'];
+        view = order[(order.indexOf(view) + 1) % order.length];
+        lastRotate = Date.now(); calOffset = 0;
+        render(); window.scrollTo(0, 0);
+      }
+      return;
+    }
+    // Idle for 3 minutes → sign out of parent mode (unless this is a parent's own phone) and return to Today.
+    if (idle > 180000 && !remembered && (view !== 'today' || isParent())) {
+      if (isParent()) lockParent();
+      go('today');
     }
   }
 
@@ -100,9 +167,10 @@
     payload = Object.assign({ today: today() }, payload || {});
     if (mode === 'server') {
       try {
-        const r = await fetch('api/action', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type, payload }) });
+        const r = await api('api/action', { method: 'POST', body: JSON.stringify({ type, payload }) });
         const data = await r.json();
         if (data.state) state = data.state;
+        if ('parent' in data) setParent(data.parent);
         render();
         if (!r.ok) { toast(data.error || 'That didn\'t work.', 'bad'); return null; }
         return data.result;
@@ -174,21 +242,30 @@
   }
 
   // ---------- TODAY ----------
-  function goalCard(d) {
-    const g = state.settings.familyGoal;
-    const fw = L.familyWeek(state, d);
-    const reached = fw.total >= fw.target;
-    return `<section class="card goal">
-      ${tile(g.icon, GOAL, 'lg')}
+  function goalWho(g) {
+    const kid = g.kidId && kidById(g.kidId);
+    const who = kid ? kid.name : 'Team goal';
+    return g.period === 'week' ? `${who} · this week` : `${who} · since ${fmtDay(g.createdOn, { month: 'short', day: 'numeric' })}`;
+  }
+  function goalCards(d) {
+    const goals = L.activeGoals(state);
+    if (!goals.length) return '';
+    return `<div class="goals">${goals.map(g => {
+      const p = L.goalProgress(state, g, d);
+      const kid = g.kidId && kidById(g.kidId);
+      const color = kid ? esc(kid.color) : GOAL;
+      const sub = p.reached ? (kid ? `Goal reached. Well done, ${esc(kid.name)}.` : 'Goal reached. Nice teamwork.') : esc(goalWho(g));
+      return `<section class="card goal ${p.reached ? 'is-reached' : ''}" style="--c:${color}">
+      ${tile(p.reached ? 'check' : g.icon, color, 'lg')}
       <div class="goal-main">
         <div class="goal-top">
-          <div><div class="goal-title">${esc(g.title)}</div>
-            <div class="goal-sub">${reached ? 'Goal reached. Nice teamwork.' : 'Team goal · everyone\'s points this week count'}</div></div>
-          <div class="tnum"><b>${fw.total}</b> <span class="goal-sub">of ${fw.target}</span></div>
+          <div><div class="goal-title">${esc(g.title)}</div><div class="goal-sub">${sub}</div></div>
+          <div class="tnum"><b>${Math.min(p.total, p.target)}</b> <span class="goal-sub">of ${p.target}</span></div>
         </div>
-        <div class="bar"><span style="width:${Math.round(fw.progress * 100)}%"></span></div>
+        <div class="bar"><span style="width:${Math.round(p.progress * 100)}%"></span></div>
       </div>
     </section>`;
+    }).join('')}</div>`;
   }
 
   function taskRow(chore, kid, date) {
@@ -207,9 +284,10 @@
 
   function viewToday() {
     const d = today();
-    const head = pageHead('Today', `${greeting()}. ${fmtDay(d, { weekday: 'long', month: 'long', day: 'numeric' })}`);
+    const head = pageHead('Today', `${greeting()}. ${fmtDay(d, { weekday: 'long', month: 'long', day: 'numeric' })}`,
+      isParent() ? `<span class="status-note" title="Chores you check off are approved right away">${I('lock-open')} Parent mode · your check-offs count right away</span>` : '');
     if (!state.kids.length) {
-      return head + goalCard(d) + `<div class="card empty" style="margin-top:1rem"><b>No family members yet</b>Open Parents to add your kids.</div>`;
+      return head + goalCards(d) + `<div class="card empty" style="margin-top:1rem"><b>No family members yet</b>Open Parents to add your kids.</div>`;
     }
     const members = state.kids.map(kid => {
       const s = L.kidStats(state, kid.id, d);
@@ -252,7 +330,7 @@
       </button>`;
     }).join('');
 
-    return `${head}${goalCard(d)}
+    return `${head}${goalCards(d)}
       <div class="members">${members}</div>
       <div class="section-head"><h2>Bonus Quests</h2><p>Extra jobs for extra points. The first to finish earns them.</p></div>
       ${qs.length ? `<div class="quests">${cards}</div>` : '<div class="card empty">No bonus quests today.</div>'}`;
@@ -330,7 +408,7 @@
       ? `<section class="card banner">${tile('trophy', 'var(--gold)', 'lg')}<div><b>${esc(last[0].kid.name)} won last week</b> with ${last[0].pts} points.
           <p>A new week started Sunday. Anyone can take it.</p></div></section>` : '';
 
-    return `${pageHead('Standings', 'This week · resets every Sunday')}${champ}${goalCard(d)}
+    return `${pageHead('Standings', 'This week · resets every Sunday')}${champ}${goalCards(d)}
       <div class="boards" style="margin-top:1.1rem">
         ${board('star', 'var(--accent)', 'Points', 'Chores and quests this week', byPts, x => x.s.weekPoints, x => x.s.weekPoints / maxPts)}
         ${board('target', 'var(--green)', 'Reliability', 'Share of your own chores done. Fair at every age.', byPct, x => `${Math.round(x.s.weekPct * 100)}%`, x => x.s.weekPct)}
@@ -365,7 +443,7 @@
   // ---------- PARENTS ----------
   function viewParent() {
     if (!isParent()) {
-      const len = Math.max(4, String(state.settings.parentPin).length);
+      const len = Math.max(4, pinLen());
       return `<section class="passcode" id="pinpad">
         ${tile('lock', 'var(--accent)', 'lg solid')}
         <h2>Enter Passcode</h2><p>Parents only</p>
@@ -376,7 +454,10 @@
           <button data-act="pin" data-n="0" data-fk="pin-0">0</button>
           <button class="ghost" data-act="pin" data-n="clear" data-fk="pin-c" aria-label="Delete">${I('chevron-left')}</button>
         </div>
-        ${state.settings.parentPin === '1234' ? '<p class="pin-hint">The default passcode is 1234. Change it in Settings.</p>' : ''}
+        ${mode === 'server' ? `<button class="remember" role="switch" aria-checked="${rememberChoice}" data-act="rememberToggle" data-fk="remember">
+          <span class="switch ${rememberChoice ? 'on' : ''}"></span><span>Keep me signed in on this device</span></button>
+          <p class="pin-hint" style="margin-top:.5rem">Turn this on for your own phone, not for the TV or a shared tablet.</p>` : ''}
+        ${pinIsDefault() ? '<p class="pin-hint">The default passcode is 1234. Change it in Settings.</p>' : ''}
       </section>`;
     }
     const d = today();
@@ -423,6 +504,15 @@
         ${tile(c.icon, c.type === 'bonus' ? QUEST : 'var(--accent)')}
         <span class="row-text"><span class="row-title">${esc(c.title)}</span><span class="row-sub">${scheduleText(c)} · ${esc(assigneeText(c))}</span></span>
         <span class="row-trail">+${c.points}${I('chevron-right', 'chev')}</span></button>`;
+    const goalRows = L.activeGoals(state).map(g => {
+      const p = L.goalProgress(state, g, d);
+      const kid = g.kidId && kidById(g.kidId);
+      return `<button class="row has-lead" data-act="editGoal" data-goal="${g.id}" data-fk="eg-${g.id}">
+        ${tile(g.icon, kid ? esc(kid.color) : GOAL)}
+        <span class="row-text"><span class="row-title">${esc(g.title)}</span>
+          <span class="row-sub ${p.reached ? 'ok' : ''}">${esc(goalWho(g))} · ${p.reached ? 'Reached' : `${p.total} of ${p.target}`}</span></span>
+        <span class="row-trail">${p.target} pts${I('chevron-right', 'chev')}</span></button>`;
+    }).join('') + `<button class="row add-row" data-act="editGoal" data-goal="" data-fk="addgoal">${I('plus')} Add Goal</button>`;
     const live = state.chores.filter(c => !c.archived);
     const routines = live.filter(c => c.type === 'routine').map(choreRow).join('') +
       `<button class="row add-row" data-act="editChore" data-chore="" data-type="routine" data-fk="addch">${I('plus')} Add Chore</button>`;
@@ -440,15 +530,21 @@
       sw('sound', 'Sounds', 'Play a soft chime when a chore is completed') +
       `<div class="row"><span class="row-text"><span class="row-title">Appearance</span><span class="row-sub">${isTV ? 'TV mode uses Dark when set to Auto' : 'Auto follows this device'}</span></span>
         <span class="seg" style="width:13rem">${['auto', 'light', 'dark'].map(t => `<button class="${theme === t ? 'on' : ''}" data-act="theme" data-v="${t}" data-fk="th-${t}">${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}</span></div>` +
-      `<button class="row" data-act="editSettings" data-fk="s-edit"><span class="row-text"><span class="row-title">Team Goal and Bonuses</span>
-        <span class="row-sub">${esc(S.familyGoal.title)} at ${S.familyGoal.target} points a week · all-done bonus +${S.fullClearBonus}</span></span>${chev}</button>` +
+      `<button class="row" data-act="editSettings" data-fk="s-edit"><span class="row-text"><span class="row-title">Family Name and Bonus</span>
+        <span class="row-sub">${esc(S.familyName)} · all-done bonus +${S.fullClearBonus}</span></span>${chev}</button>` +
       `<button class="row" data-act="editPin" data-fk="s-pin"><span class="row-text"><span class="row-title">Change Passcode</span>
-        <span class="row-sub">${S.parentPin === '1234' ? 'Still set to the default, 1234' : 'Custom passcode set'}</span></span>${chev}</button>`;
+        <span class="row-sub">${pinIsDefault() ? 'Still set to the default, 1234' : 'Shared by both parents · changing it keeps phones signed in'}</span></span>${chev}</button>`;
     const data = `<button class="row" data-act="export" data-fk="s-exp"><span class="row-text"><span class="row-title">Export Backup</span><span class="row-sub">Download everything as a file</span></span>${I('download', 'chev')}</button>
       <button class="row" data-act="import" data-fk="s-imp"><span class="row-text"><span class="row-title">Restore from Backup</span><span class="row-sub">Replace everything with a backup file</span></span>${I('upload', 'chev')}</button>`;
 
     const status = `<span class="status-note"><span class="status-dot ${mode === 'server' ? '' : 'local'}"></span>${mode === 'server' ? 'Synced across devices' : 'This device only'}
-      <button class="btn" data-act="lock" data-fk="lock">${I('lock')} Lock</button></span>`;
+      <button class="btn" data-act="lock" data-fk="lock">${I('lock')} ${remembered ? 'Sign Out' : 'Lock'}</button></span>`;
+    if (mode === 'server' && sessions === null) loadSessions();
+    const devices = mode !== 'server' ? '' : (sessions || []).slice().sort((a, b) => b.current - a.current || b.lastSeen - a.lastSeen).map(x => `<div class="row has-lead">
+        ${tile(/tv/i.test(x.name) ? 'tv' : 'smartphone', 'var(--accent)')}
+        <span class="row-text"><span class="row-title">${esc(x.name)}${x.current ? ' (this device)' : ''}</span>
+          <span class="row-sub">${x.remember ? 'Stays signed in' : 'Signs out after 15 idle minutes'} · since ${fmtDay(L.ymd(new Date(x.created)))}</span></span>
+        ${x.current ? '' : `<span class="actions"><button class="btn" data-act="revoke" data-id="${x.id}" data-fk="rv-${x.id}">Sign Out</button></span>`}</div>`).join('');
     return `${pageHead('Parents', 'Approvals, family members, chores and rewards', status)}
       <div class="columns">
         <div>
@@ -456,11 +552,14 @@
             pendingTasks.length + pendingReds.length > 1 ? '<button class="btn green" data-act="approveAll" data-fk="apall">Approve All</button>' : '')}
           ${giveList ? group('Rewards to Hand Out', giveList) : ''}
           ${group('Family', members)}
+          ${group('Goals', goalRows, 'Goals are extra milestones. Points still count toward rewards, too. Team goals add up everyone\'s points.')}
           ${group('Rewards', rewards, 'Experiences and privileges tend to motivate longer than things.')}
         </div>
         <div>
           ${group('Everyday Chores', routines)}
           ${group('Bonus Quests', quests, 'Jobs beyond the usual list. They\'re worth more, and the first to finish earns the points.')}
+          ${mode === 'server' ? group('Signed-In Devices', devices || '<div class="row"><span class="row-text row-sub">Loading…</span></div>',
+            'Share the passcode with the other parent. Each phone signs in once with "Keep me signed in" turned on.') : ''}
           ${group('Settings', settings)}
           ${group('Data', data, mode === 'server' ? 'The server also keeps 14 days of automatic backups.' : 'Data is saved in this browser only. See the README to sync the TV, tablets and phones.')}
         </div>
@@ -515,6 +614,14 @@
       <div class="alert-actions"><button data-act="m" data-m="cancel">Cancel</button>
       <button class="${destructive ? 'destructive' : ''}" data-act="m" data-m="ok" autofocus>${okLabel}</button></div></div>`,
     { ok: () => { closeModal(); onOk(); }, cancel: () => closeModal() });
+  }
+
+  function actionSheet(title, body, buttons) {
+    const acts = { cancel: () => closeModal() };
+    buttons.forEach((b, i) => { acts['b' + i] = () => { closeModal(); b.fn(); }; });
+    openModal(`<div class="alert" role="alertdialog" aria-modal="true"><div class="alert-body"><h2>${title}</h2>${body ? `<p>${body}</p>` : ''}</div>
+      <div class="alert-stack">${buttons.map((b, i) => `<button class="${b.bold ? 'bold' : ''} ${b.destructive ? 'destructive' : ''}" data-act="m" data-m="b${i}" ${i === 0 ? 'autofocus' : ''}>${b.label}</button>`).join('')}
+      <button data-act="m" data-m="cancel">Cancel</button></div></div>`, acts);
   }
 
   function pickKid(title, kids, onPick, extraFn) {
@@ -636,23 +743,44 @@
 
   function editSettings() {
     const S = state.settings;
-    sheet('Team Goal and Bonuses', `
-      ${field('Team Goal', `<input class="input" type="text" id="f-title" value="${esc(S.familyGoal.title)}" maxlength="40">`)}
-      <p class="hint" style="margin:-.7rem .2rem 1.1rem">Everyone's weekly points add up toward this shared reward.</p>
-      <div class="row2">
-        ${field('Weekly Target', `<input class="input" type="number" id="f-target" value="${S.familyGoal.target}" min="1">`)}
-        ${field('All-Done Bonus', `<input class="input" type="number" id="f-bonus" value="${S.fullClearBonus}" min="0">`)}
-      </div>
+    sheet('Family Name and Bonus', `
       ${field('Family Name', `<input class="input" type="text" id="f-fam" value="${esc(S.familyName)}" maxlength="30">`)}
-      ${iconPicker(Icons[S.familyGoal.icon] ? S.familyGoal.icon : 'pizza', 'reward')}`, {
+      ${field('All-Done Bonus', `<input class="input" type="number" inputmode="numeric" id="f-bonus" value="${S.fullClearBonus}" min="0">`)}
+      <p class="hint">Extra points for finishing every chore on the day's list.</p>`, {
       onSave: async () => {
         const r = await dispatch('updateSettings', { settings: {
           familyName: $('#f-fam').value.slice(0, 30),
           fullClearBonus: Math.max(0, Math.round(Number($('#f-bonus').value) || 0)),
-          familyGoal: { title: $('#f-title').value.slice(0, 40) || 'Family treat', icon: $('#f-icon').value, target: $('#f-target').value },
         } });
         if (r) closeModal();
       },
+    });
+  }
+
+  function editGoal(id) {
+    const g = (state.goals || []).find(x => x.id === id) || { title: '', icon: 'trophy', target: 200, kidId: '', period: 'week' };
+    const who = [{ id: '', name: 'Everyone' }].concat(state.kids);
+    sheet(id ? 'Edit Goal' : 'New Goal', `
+      ${field('Goal', `<input class="input" type="text" id="f-title" value="${esc(g.title)}" maxlength="40" placeholder="e.g. Family pizza night" ${id ? '' : 'autofocus'}>`)}
+      <div class="form-group"><span class="form-label">For</span><div class="chips">
+        ${who.map(k => `<button type="button" class="chip ${k.id ? '' : 'plain'} ${g.kidId === k.id ? 'on' : ''}" data-act="radio" data-group="gwho" data-v="${k.id}">${k.id ? mono(k, 'xs') : ''}${esc(k.name)}</button>`).join('')}
+      </div></div>
+      <div class="form-group"><span class="form-label">Counts</span><div class="seg">
+        <button type="button" class="${g.period === 'week' ? 'on' : ''}" data-act="radio" data-group="gper" data-v="week">Every Week</button>
+        <button type="button" class="${g.period === 'once' ? 'on' : ''}" data-act="radio" data-group="gper" data-v="once">One Time</button>
+      </div></div>
+      ${field('Target Points', `<input class="input" type="number" inputmode="numeric" id="f-target" value="${g.target}" min="1">`)}
+      <p class="hint" style="margin:-.4rem .2rem 1.2rem">Every Week counts points earned Sunday to Saturday, then starts over. One Time counts from today until it's reached. Everyone adds up all the kids' points as a team.</p>
+      ${iconPicker(Icons[g.icon] ? g.icon : 'trophy', 'reward')}`, {
+      onSave: async () => {
+        const on = $('[data-group="gwho"].on');
+        const per = $('[data-group="gper"].on');
+        const r = await dispatch('upsertGoal', { goal: { id: id || undefined, title: $('#f-title').value, icon: $('#f-icon').value,
+          target: $('#f-target').value, kidId: on ? on.dataset.v : '', period: per ? per.dataset.v : 'week' } });
+        if (r) closeModal();
+      },
+      onDelete: id ? () => { closeModal(); alertBox('Delete this goal?', 'Points already earned are kept.', 'Delete', () => dispatch('deleteGoal', { goalId: id }), true); } : null,
+      deleteLabel: 'Delete Goal',
     });
   }
 
@@ -714,18 +842,27 @@
     justDone = `t-${kid.id}-${chore.id}`;
     const res = await dispatch('complete', { choreId: chore.id, kidId: kid.id, date, asParent: !!asParent });
     if (!res) return;
-    if (res.fullClear && chore.type === 'routine' && !L.isShared(chore)) {
+    celebrate(chore, kid, res.fullClear);
+    if (res.entry.status === 'pending') setTimeout(() => toast('Sent to a parent for approval'), 1000);
+  }
+  function celebrate(chore, kid, fullClear) {
+    if (fullClear && chore.type === 'routine' && !L.isShared(chore)) {
       hud('All Done', `${kid.name} finished everything today. +${state.settings.fullClearBonus} bonus`, 'trophy', 'var(--gold)', true);
     } else if (chore.type === 'bonus') {
       hud(`+${chore.points}`, `Quest complete. ${praise(kid.name)}`, 'zap', 'var(--orange)', true);
     } else {
       hud(`+${chore.points}`, praise(kid.name), 'check', kid.color);
     }
-    if (res.entry.status === 'pending') setTimeout(() => toast('Sent to a parent for approval'), 1000);
   }
 
   function onEntryTap(entry, chore) {
     const kid = kidById(entry.kidId);
+    if (entry.status === 'pending' && isParent()) {
+      return actionSheet(esc(chore.title), `${esc(kid ? kid.name : 'Someone')} marked this done · +${entry.points}`, [
+        { label: 'Approve', bold: true, fn: () => dispatch('approve', { entryId: entry.id }) },
+        { label: 'Decline', destructive: true, fn: () => dispatch('reject', { entryId: entry.id }) },
+      ]);
+    }
     if (entry.status === 'approved' && !isParent()) return toast(`Already completed${kid ? ' by ' + kid.name : ''}`, 'good');
     alertBox('Undo this?', `Mark "${esc(chore.title)}" as not done${kid ? ' for ' + esc(kid.name) : ''}.`, 'Undo',
       () => dispatch('undo', { entryId: entry.id, asParent: isParent() }), true);
@@ -736,7 +873,7 @@
     if (!chore || !kid) return;
     const e = L.findEntry(state, chore, ds.date, kid.id);
     if (e) return onEntryTap(e, chore);
-    completeChore(chore, kid, ds.date, false);
+    completeChore(chore, kid, ds.date, isParent()); // a parent's check-off counts right away
   }
 
   function onQuest(ds, asParent) {
@@ -783,25 +920,68 @@
   }
 
   function onPin(n) {
+    if (pinBusy) return;
     if (n === 'clear') pinEntry = pinEntry.slice(0, -1);
     else if (n === 'ok') return checkPin();
     else if (pinEntry.length < 8) pinEntry += n;
     render();
-    const pin = String(state.settings.parentPin);
-    if (pinEntry === pin) checkPin();
-    else if (pinEntry.length >= pin.length) setTimeout(checkPin, 150); // wrong code: shake and clear
+    if (pinEntry.length >= pinLen()) setTimeout(checkPin, 120);
   }
-  function checkPin() {
-    if (pinEntry === String(state.settings.parentPin)) {
-      parentUntil = Date.now() + 10 * 60 * 1000;
-      pinEntry = '';
-      render();
-    } else if (pinEntry) {
-      pinEntry = '';
-      render();
-      const p = $('#pinpad');
-      if (p) { p.classList.add('shake'); setTimeout(() => p.classList.remove('shake'), 450); }
+  function wrongPin(msg) {
+    pinEntry = '';
+    render();
+    const p = $('#pinpad');
+    if (p) { p.classList.add('shake'); setTimeout(() => p.classList.remove('shake'), 450); }
+    if (msg) toast(msg, 'bad');
+  }
+  async function checkPin() {
+    if (!pinEntry || pinBusy) return;
+    const entered = pinEntry;
+    if (mode !== 'server') {
+      if (entered === String(state.settings.parentPin || '1234')) { parentUntil = Date.now() + 10 * 60 * 1000; pinEntry = ''; render(); }
+      else wrongPin();
+      return;
     }
+    pinBusy = true;
+    try {
+      const r = await api('api/login', { method: 'POST', body: JSON.stringify({ pin: entered, remember: rememberChoice, device: deviceName() }) });
+      const d = await r.json();
+      if (!r.ok) return wrongPin(r.status === 429 ? d.error : '');
+      token = d.token; remembered = !!d.remember; serverParent = true;
+      if (remembered) localStorage.setItem(TOKEN_KEY, token); else localStorage.removeItem(TOKEN_KEY);
+      parentUntil = Date.now() + 10 * 60 * 1000;
+      pinEntry = ''; sessions = null;
+      render();
+      if (remembered) toast('Signed in. This device stays signed in.', 'good');
+    } catch (_) {
+      wrongPin('Can\'t reach the Chore Quest server.');
+    } finally { pinBusy = false; }
+  }
+  async function lockParent() {
+    parentUntil = 0;
+    if (mode === 'server' && token) { try { await api('api/logout', { method: 'POST' }); } catch (_) { /* ignore */ } }
+    setParent(false);
+    render();
+  }
+  async function loadSessions() {
+    if (sessionsLoading) return;
+    sessionsLoading = true;
+    try {
+      const r = await api('api/sessions');
+      if (r.ok) sessions = (await r.json()).sessions;
+      else { sessions = []; if (r.status === 401) setParent(false); }
+    } catch (_) { sessions = []; } finally { sessionsLoading = false; }
+    if (view === 'parent') render();
+  }
+  function deviceName() {
+    const u = navigator.userAgent;
+    if (isTV || /AFT[A-Z]|Fire TV|SmartTV|Android TV/i.test(u)) return 'TV';
+    if (/iPhone/.test(u)) return 'iPhone';
+    if (/iPad/.test(u) || (/Macintosh/.test(u) && navigator.maxTouchPoints > 1)) return 'iPad';
+    if (/Android/.test(u)) return /Mobile/.test(u) ? 'Android phone' : 'Android tablet';
+    if (/Macintosh/.test(u)) return 'Mac';
+    if (/Windows/.test(u)) return 'Windows PC';
+    return 'Browser';
   }
 
   function exportData() {
@@ -830,12 +1010,14 @@
   const ACTS = {
     nav: ds => go(ds.view),
     task: ds => onTask(ds),
-    quest: ds => onQuest(ds, false),
+    quest: ds => onQuest(ds, isParent()),
     calchip: ds => onCalChip(ds),
     cal: ds => { calOffset = ds.dir === '0' ? 0 : calOffset + Number(ds.dir); render(); },
     reward: ds => onReward(ds),
     pin: ds => onPin(ds.n),
-    lock: () => { parentUntil = 0; render(); },
+    lock: () => lockParent(),
+    rememberToggle: () => { rememberChoice = !rememberChoice; render(); },
+    revoke: async ds => { await api('api/sessions/revoke', { method: 'POST', body: JSON.stringify({ id: ds.id }) }); sessions = null; loadSessions(); },
     approve: ds => dispatch('approve', { entryId: ds.id }),
     reject: ds => dispatch('reject', { entryId: ds.id }),
     approveAll: () => dispatch('approveAll'),
@@ -848,6 +1030,7 @@
     editReward: ds => editReward(ds.reward),
     editSettings: () => editSettings(),
     editPin: () => editPin(),
+    editGoal: ds => editGoal(ds.goal),
     setting: ds => dispatch('updateSettings', { settings: { [ds.key]: !state.settings[ds.key] } }),
     theme: ds => dispatch('updateSettings', { settings: { theme: ds.v } }),
     export: () => exportData(),

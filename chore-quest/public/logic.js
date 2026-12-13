@@ -97,10 +97,14 @@
         requireApproval: true,   // kids' check-offs wait for a parent "thumbs up"
         fullClearBonus: 5,       // extra points for finishing ALL of today's chores
         sound: true,
-        familyGoal: { title: 'Family Pizza Night', icon: 'pizza', target: 250 },
         theme: 'auto',           // 'auto' | 'light' | 'dark'  (TV defaults to dark)
       },
       kids, chores, rewards,
+      // Goals are extra milestones on top of the reward shop: points still count toward rewards too.
+      // kidId '' = a team goal (everyone's points add up). period 'week' resets every Sunday; 'once' counts from createdOn.
+      goals: [
+        { id: 'g_pizza', title: 'Family Pizza Night', icon: 'pizza', target: 250, kidId: '', period: 'week', createdOn: ymd(new Date()) },
+      ],
       log: [],          // { id, choreId, kidId, date, status: 'pending'|'approved', points, ts }
       redemptions: [],  // { id, rewardId, kidId, title, icon, cost, status, ts }
       adjustments: [],  // { id, kidId, amount, reason, ts }
@@ -213,10 +217,37 @@
     };
   }
 
-  function familyWeek(state, today) {
-    const total = state.kids.reduce((s, k) => s + kidStats(state, k.id, today).weekPoints, 0);
-    const goal = state.settings.familyGoal || { target: 0 };
-    return { total, target: goal.target, progress: goal.target ? Math.min(1, total / goal.target) : 0 };
+  // ---------- goals ----------
+  /** Points a kid earned between two dates (approved chores + all-done bonuses). */
+  function pointsBetween(state, kidId, from, to) {
+    const approved = state.log.filter(e => e.kidId === kidId && e.status === 'approved' && e.date >= from && e.date <= to);
+    const dates = [...new Set(approved.map(e => e.date))];
+    return approved.reduce((s, e) => s + e.points, 0)
+      + dates.filter(x => isFullClear(state, kidId, x, true)).length * (state.settings.fullClearBonus || 0);
+  }
+  function goalProgress(state, goal, today) {
+    const weekly = goal.period === 'week';
+    const from = weekly ? weekStart(today) : (goal.createdOn || '0000-01-01');
+    const to = weekly ? addDays(weekStart(today), 6) : '9999-12-31';
+    const ids = goal.kidId ? [goal.kidId] : state.kids.map(k => k.id);
+    const total = ids.reduce((s, id) => s + pointsBetween(state, id, from, to), 0);
+    const target = Math.max(1, goal.target || 1);
+    return { total, target, progress: Math.min(1, total / target), reached: total >= target };
+  }
+  /** Goals to show: team goals first, then each kid's in family order. */
+  function activeGoals(state) {
+    const order = id => (id ? 1 + state.kids.findIndex(k => k.id === id) : 0);
+    return (state.goals || []).filter(g => !g.kidId || state.kids.some(k => k.id === g.kidId)).sort((a, b) => order(a.kidId) - order(b.kidId));
+  }
+  /** Bring data saved by an older version up to date (safe to run more than once). */
+  function migrate(state) {
+    if (!state || !state.settings) return state;
+    if (!Array.isArray(state.goals)) {
+      const g = state.settings.familyGoal;
+      state.goals = g ? [{ id: 'g_family', title: g.title, icon: g.icon, target: g.target, kidId: '', period: 'week', createdOn: ymd(new Date()) }] : [];
+    }
+    delete state.settings.familyGoal;
+    return state;
   }
 
   // ---------- actions (the only way state changes) ----------
@@ -370,8 +401,31 @@
       case 'updateSettings': {
         const s = p.settings || {};
         if (s.parentPin !== undefined && !/^\d{4,8}$/.test(String(s.parentPin))) fail('PIN must be 4–8 digits.');
-        if (s.familyGoal) s.familyGoal = Object.assign({}, S.familyGoal, s.familyGoal, { target: Math.max(1, Math.round(Number(s.familyGoal.target || S.familyGoal.target))) });
         Object.assign(S, s);
+        break;
+      }
+      case 'upsertGoal': {
+        const g = p.goal || {};
+        const title = String(g.title || '').trim().slice(0, 40);
+        if (!title) fail('Give the goal a name.');
+        const target = Math.round(Number(g.target));
+        if (!(target >= 1 && target <= 100000)) fail('The goal needs a target of at least 1 point.');
+        const kidId = g.kidId && state.kids.some(k => k.id === g.kidId) ? g.kidId : '';
+        const period = g.period === 'once' ? 'once' : 'week';
+        state.goals = state.goals || [];
+        const existing = g.id && state.goals.find(x => x.id === g.id);
+        const fresh = { title, icon: String(g.icon || 'trophy'), target, kidId, period };
+        if (existing) {
+          // Changing who it's for or how it's counted starts a one-time goal over from today.
+          if (existing.kidId !== kidId || existing.period !== period) fresh.createdOn = ymd(new Date(now));
+          Object.assign(existing, fresh);
+        } else {
+          state.goals.push(Object.assign({ id: uid('g'), createdOn: ymd(new Date(now)) }, fresh));
+        }
+        break;
+      }
+      case 'deleteGoal': {
+        state.goals = (state.goals || []).filter(g => g.id !== p.goalId);
         break;
       }
       case 'replaceState': {
@@ -379,6 +433,7 @@
         if (!n || !Array.isArray(n.kids) || !Array.isArray(n.chores) || !n.settings) fail('That file doesn\'t look like a Chore Quest backup.');
         Object.keys(state).forEach(k => delete state[k]);
         Object.assign(state, n);
+        migrate(state);
         break;
       }
       default:
@@ -391,7 +446,7 @@
   return {
     DAY_NAMES, ymd, parseYmd, addDays, weekStart, dayOfWeek, uid,
     levelInfo, xpForLevel, defaultState, isScheduled, isShared,
-    kidTasks, sharedTasks, quests, findEntry, isFullClear, kidStats, familyWeek,
-    applyAction, GameError,
+    kidTasks, sharedTasks, quests, findEntry, isFullClear, kidStats,
+    pointsBetween, goalProgress, activeGoals, migrate, applyAction, GameError,
   };
 });

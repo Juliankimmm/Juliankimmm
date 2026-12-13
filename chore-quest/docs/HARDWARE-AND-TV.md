@@ -15,7 +15,7 @@
 ```
 
 Every screen opens the same address (for example `http://192.168.1.20:3000`, your NAS's IP) and sees the same live
-board. A check-off on the tablet shows on the TV within about 3 seconds.
+board. A check-off on a phone or tablet shows on the TV in under a second.
 
 **Why not just the TV?** The Fire TV is a great *scoreboard*: big, social, and on in the morning.
 But checking things off with a TV remote is slow, and the TV is usually off. The best setup is
@@ -102,10 +102,11 @@ docker compose up -d --build
 Backups: the server writes a daily copy to `data/backups/` (keeps 14 days). Parents can also use
 **Parents → Backup → Export** any time.
 
-> 🔐 **Security note:** Chore Quest is meant for your **home network only**. The parent PIN keeps
-> kids out of the parent screen. It is *not* real security, so don't port-forward this to the
-> internet. If you want it reachable away from home, use a VPN like Tailscale (free for personal
-> use) instead of opening ports.
+> **Security note:** Chore Quest is meant for your **home network only**. The server checks the
+> parent passcode (stored hashed, with a pause after 5 wrong tries), so kids can't approve their own
+> chores from the TV. It is still a family app, not a bank, so **never port-forward it to the
+> internet**. To reach it away from home, or after moving the NAS, use Tailscale instead (see
+> [Moving the NAS](#moving-the-nas-to-another-place) below).
 
 ---
 
@@ -187,7 +188,45 @@ to show the board. Many TVs pass remote button presses to the Pi over HDMI-CEC (
 
 ---
 
-## Step 3: a "tap here" screen for the kids (highly recommended)
+## Step 3: your phone is the remote
+
+You don't need the TV remote at all. The monitor or TV just **displays** the board; you check
+things off and approve them from your phone, and the screen updates instantly with the same
+"+5 · Nice work, Max" pop-up and chime.
+
+<p>
+<img src="screenshots/phone-parents.png" width="32%" alt="Parents screen on a phone">
+<img src="screenshots/phone-approve.png" width="32%" alt="Approving a chore from Today">
+<img src="screenshots/phone-signin.png" width="32%" alt="Signing in on a phone">
+</p>
+
+**Set up each parent's phone once (2 minutes):**
+1. Connect the phone to your home Wi-Fi and open `http://<NAS-IP>:3000` in Safari or Chrome.
+2. Tap **Parents** (the lock), and enter the passcode. Leave **Keep me signed in on this device**
+   on (it's on by default on phones).
+3. Add it to your home screen so it opens like an app:
+   - **iPhone:** Share button → **Add to Home Screen**.
+   - **Android:** Chrome's ⋮ menu → **Add to Home screen** (or **Install app**).
+4. Do the same on the other parent's phone. You both use the **same passcode**; change it in
+   **Parents → Settings → Change Passcode** (phones that are already signed in stay signed in).
+
+**What a signed-in phone can do:**
+- **Check off chores for the kids** on Today. A parent's check-off counts right away, no approval step.
+- **Approve or decline** a kid's check-off: tap it on Today (it shows "Awaiting approval"), or use
+  **Parents → Waiting for Approval**. The red number on the lock tab shows how many are waiting.
+- **Add and edit everything:** chores (every day, certain days of the week, or once), points,
+  bonus quests, rewards, goals, family members, and bonus points.
+- When a kid checks something off on the TV or tablet, signed-in phones show a small notice.
+
+**Shared screens (the TV, a kitchen tablet)** sign in without "Keep me signed in". They lock again
+after a few idle minutes so kids can't approve their own chores. If a phone is lost, open
+**Parents → Signed-In Devices** on another phone and tap **Sign Out** next to it.
+
+**Make the monitor a hands-free display:** open `http://<NAS-IP>:3000/?tv=1&rotate=1` on the Fire
+TV Stick. When nobody has touched the remote for a minute, it cycles Today → Calendar → Standings
+every 30 seconds, and always shows the pop-up when someone checks off a chore from a phone.
+
+## Step 4: a "tap here" screen for the kids (optional)
 
 | Device | Approx. cost | Notes |
 |---|---|---|
@@ -195,7 +234,8 @@ to show the board. Many TVs pass remote button presses to the Pi over HDMI-CEC (
 | Any old phone or tablet | $0 | Works great on a kitchen stand |
 | Pi + 10–15" USB touchscreen monitor | $100–200 | A DIY "family wall calendar". Run Chromium in kiosk mode: `chromium-browser --kiosk http://localhost:3000` |
 
-Parents can add the same URL to their phone's home screen to approve chores from anywhere in the house.
+Kids can check off chores on any of these. Their check-offs wait for a parent's approval (unless
+you turn off **Require Approval**).
 
 ---
 
@@ -204,3 +244,68 @@ Parents can add the same URL to their phone's home screen to approve chores from
 Open `public/index.html` directly on one device, or host the `public/` folder on GitHub Pages. The
 app notices there's no server and saves to that browser's storage instead. The parent screen will
 say "Running on this device only." That's handy for a demo, but the TV and tablet won't share data.
+
+---
+
+## Moving the NAS to another place
+
+All of Chore Quest's data is one folder: `data/` next to `docker-compose.yml` (`db.json` for the
+board, `auth.json` for the passcode and signed-in devices, and `backups/`). That makes it easy to move.
+Pick whichever fits:
+
+### Option 1: keep the server at home, move the data (simplest)
+If the NAS leaves the house, run Chore Quest on any small always-on device that stays home (a
+Raspberry Pi, an old laptop, or a new NAS). Copy the whole `data/` folder over, start it the same way
+(Step 1), and point the TV and phones at the new address. Or use **Parents → Export Backup** on the
+old server and **Restore from Backup** on the new one. (The passcode isn't in that backup file, so
+the new server starts at 1234; change it right away.) Phones need to sign in once at a new address.
+
+### Option 2: leave the NAS where it goes, connect over Tailscale
+[Tailscale](https://tailscale.com) is a free (for personal use) private network that links your
+devices wherever they are, without opening any ports on your router. Your home Wi-Fi then reaches
+the NAS as if it were still in the closet.
+
+1. **On the NAS:** install Tailscale (Synology: Package Center; QNAP: App Center; TrueNAS and Unraid
+   have Tailscale apps/plugins) and sign in. In the Tailscale admin console, note the NAS's
+   Tailscale address (`100.x.y.z`) and turn on **MagicDNS** so it also gets a name.
+2. **On each parent's phone:** install the Tailscale app and sign in to the same account. Open
+   `http://100.x.y.z:3000` (or `http://<nas-name>:3000`) and sign in to Chore Quest again. This also
+   works away from home, on cellular.
+3. **On the Fire TV Stick:** Tailscale isn't in the Amazon Appstore. On Fire OS 7 or newer you can
+   sideload it from Tailscale's package server with the Downloader app
+   ([Tailscale's Fire TV instructions](https://tailscale.com/kb/1394/install-amazon-fire)). It
+   does **not** run on Vega OS sticks (Fire TV Stick 4K Select, 2026 Fire TV Stick HD). For those,
+   use the home relay below. Then open `http://100.x.y.z:3000/?tv=1&rotate=1` in Silk.
+
+**Home relay (for screens that can't run Tailscale):** put one small always-on device at home, such
+as a Raspberry Pi, on Tailscale, and have it pass port 3000 through to the NAS. Every device on the
+home Wi-Fi then opens `http://<relay-IP>:3000` with nothing to install:
+
+```bash
+curl -fsSL https://tailscale.com/install.sh | sh
+```
+
+```bash
+sudo tailscale up
+```
+
+```bash
+sudo apt install -y socat
+```
+
+Then edit `scripts/chore-quest-relay.service`, replacing `100.64.0.1` with your NAS's Tailscale
+address, and install it so it starts on boot:
+
+```bash
+sudo cp scripts/chore-quest-relay.service /etc/systemd/system/
+```
+
+```bash
+sudo systemctl enable --now chore-quest-relay
+```
+
+Give the relay a fixed IP in your router (a DHCP reservation), the same as Step 1 suggests for the
+Pi.
+
+**Tip for the move itself:** export a backup in **Parents → Export Backup** before unplugging the
+NAS, just in case.

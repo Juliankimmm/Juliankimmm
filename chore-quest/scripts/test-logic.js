@@ -101,14 +101,42 @@ test('rejecting a reward request refunds the points', () => {
   assert.strictEqual(L.kidStats(s, 'kid_a', start).coins, 60);
 });
 
-test('weekly points reset each Sunday; family goal sums kids', () => {
+test('weekly points reset each Sunday; team goal sums kids', () => {
   const s = fresh();
   doAll(s, 'kid_a', '2026-12-12'); // Saturday
   doAll(s, 'kid_b', '2026-12-12');
   assert.ok(L.kidStats(s, 'kid_a', '2026-12-12').weekPoints > 0);
   assert.strictEqual(L.kidStats(s, 'kid_a', '2026-12-13').weekPoints, 0); // new week
-  const fw = L.familyWeek(s, '2026-12-12');
-  assert.strictEqual(fw.total, L.kidStats(s, 'kid_a', '2026-12-12').weekPoints + L.kidStats(s, 'kid_b', '2026-12-12').weekPoints);
+  const team = L.goalProgress(s, s.goals[0], '2026-12-12');
+  assert.strictEqual(team.total, L.kidStats(s, 'kid_a', '2026-12-12').weekPoints + L.kidStats(s, 'kid_b', '2026-12-12').weekPoints);
+  assert.strictEqual(L.goalProgress(s, s.goals[0], '2026-12-13').total, 0); // weekly goal resets too
+});
+
+test('goals: personal and one-time goals, validation, old data migrates', () => {
+  const s = fresh();
+  L.applyAction(s, { type: 'upsertGoal', payload: { goal: { title: 'New bike', icon: 'bike', target: 30, kidId: 'kid_a', period: 'once' } } });
+  const g = s.goals.find(x => x.title === 'New bike');
+  g.createdOn = '2026-12-10'; // pretend it was set up on Thursday
+  L.applyAction(s, { type: 'complete', payload: { choreId: 'ch_bed', kidId: 'kid_a', date: '2026-12-09' } }); // before: doesn't count
+  L.applyAction(s, { type: 'complete', payload: { choreId: 'ch_bed', kidId: 'kid_a', date: '2026-12-10' } });
+  L.applyAction(s, { type: 'complete', payload: { choreId: 'ch_bed', kidId: 'kid_b', date: '2026-12-10' } }); // other kid: doesn't count
+  L.applyAction(s, { type: 'complete', payload: { choreId: 'ch_bed', kidId: 'kid_a', date: '2026-12-14' } }); // next week: still counts
+  const gp = L.goalProgress(s, g, '2026-12-14');
+  assert.strictEqual(gp.total, 10);
+  assert.ok(!gp.reached);
+  L.applyAction(s, { type: 'upsertGoal', payload: { goal: Object.assign({}, g, { target: 10 }) } });
+  assert.ok(L.goalProgress(s, g, '2026-12-14').reached);
+  assert.strictEqual(g.createdOn, '2026-12-10'); // editing the target keeps the progress
+  assert.throws(() => L.applyAction(s, { type: 'upsertGoal', payload: { goal: { title: '', target: 10 } } }), L.GameError);
+  assert.throws(() => L.applyAction(s, { type: 'upsertGoal', payload: { goal: { title: 'x', target: 0 } } }), L.GameError);
+  L.applyAction(s, { type: 'deleteGoal', payload: { goalId: g.id } });
+  assert.ok(!s.goals.some(x => x.id === g.id));
+  // an install from before goals existed
+  const old = fresh(); delete old.goals; old.settings.familyGoal = { title: 'Pizza', icon: 'pizza', target: 99 };
+  L.migrate(old);
+  assert.strictEqual(old.goals.length, 1);
+  assert.strictEqual(old.goals[0].target, 99);
+  assert.ok(!('familyGoal' in old.settings));
 });
 
 test('levels', () => {
