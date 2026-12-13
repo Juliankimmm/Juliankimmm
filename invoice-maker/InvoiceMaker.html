@@ -121,6 +121,9 @@
       <label class="f">"In Reference To" title
         <input id="reference" placeholder="e.g. Litigation">
       </label>
+      <label class="f">Hourly rate ($/hr) — saved with the customer
+        <input id="rate" type="number" step="1" min="0">
+      </label>
     </div>
     <div class="row">
       <button id="btnSaveCustomer">★ Save as new customer</button>
@@ -228,7 +231,7 @@
             </label>
           </div>
           <label class="f" id="redRateWrap">Rate for reduced hours ($/hr)
-            <input id="redRate" type="number" step="0.01" placeholder="uses default rate">
+            <input id="redRate" type="number" step="0.01" placeholder="uses this invoice's hourly rate">
           </label>
           <label class="check" id="redNoteWrap"><input type="checkbox" id="redNote"> Print the reduction note at the bottom (explains the hours reduction)</label>
         </fieldset>
@@ -960,7 +963,7 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
   function freshInvoice() {
     return {
       id: uid(), customerId: '',
-      clientName: '', address: '', contact: '', matter: '', reference: '',
+      clientName: '', address: '', contact: '', matter: '', reference: '', rate: '',
       invoiceNo: '', invoiceDate: todayISO(), fromDate: '', toDate: '',
       services: [], expenses: [],
       prevBalance: '', payment: '',
@@ -1133,9 +1136,33 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
   });
   $('showIncrement').addEventListener('change', function () { state.draft.showIncrement = $('showIncrement').checked; touch(); });
 
+  // ---------- hourly rate of this invoice (from its customer; blank = the default rate in Settings) ----------
+  function rateOf(inv) {
+    var r = inv && inv.rate;
+    return r !== '' && r !== undefined && r !== null && isFinite(parseFloat(r)) ? num(r) : num(state.settings.firm.rate);
+  }
+  var lastRate = null;   // the rate the service lines were last brought in line with
+  // Service lines still at the old rate follow the new one; lines whose rate was changed by hand stay as they are.
+  function applyRateChange(oldRate, newRate) {
+    if (oldRate === null || oldRate === newRate) return 0;
+    var n = 0;
+    state.draft.services.forEach(function (l) { if (num(l.rate) === oldRate) { l.rate = newRate; n++; } });
+    if (n) { touch(); renderLines('svc'); renderTotals(); }
+    return n;
+  }
+  $('rate').addEventListener('input', function () { state.draft.rate = $('rate').value; touch(); renderTotals(); });
+  $('rate').addEventListener('change', function () {
+    var now = rateOf(state.draft), n = applyRateChange(lastRate, now);
+    lastRate = now;
+    $('rate').value = now;
+    if (n) toast('Hourly rate $' + now + ' — ' + n + ' service line' + (n === 1 ? '' : 's') + ' updated');
+  });
+
   function fillInvoiceFields() {
     var d = state.draft;
     invFields.forEach(function (f) { $(f).value = d[f] || ''; });
+    $('rate').value = rateOf(d);
+    lastRate = rateOf(d);
     $('showIncrement').checked = !!d.showIncrement;
     $('redLabel').value = d.reduction.label || '';
     $('redType').value = d.reduction.type || 'hours';
@@ -1168,11 +1195,16 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
     if (!c) { state.draft.customerId = ''; touch(); return; }
     state.draft.customerId = c.id;
     custFields.forEach(function (f) { state.draft[f] = c[f] || ''; $(f).value = state.draft[f]; });
+    state.draft.rate = c.rate !== undefined && c.rate !== '' ? c.rate : '';
+    var now = rateOf(state.draft), n = applyRateChange(lastRate, now);
+    lastRate = now; $('rate').value = now;
     touch();
+    if (n) toast(c.clientName + "'s hourly rate $" + now + ' — ' + n + ' service line' + (n === 1 ? '' : 's') + ' updated');
   });
   function customerFromDraft(id) {
     var c = { id: id };
     custFields.forEach(function (f) { c[f] = state.draft[f] || ''; });
+    c.rate = rateOf(state.draft);
     return c;
   }
   $('btnSaveCustomer').addEventListener('click', function () {
@@ -1180,14 +1212,14 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
     var c = customerFromDraft(uid());
     state.customers.push(c);
     state.draft.customerId = c.id;
-    save(); renderCustomers(); toast('Customer saved');
+    save(); renderCustomers(); toast('Customer saved, hourly rate $' + c.rate);
   });
   $('btnUpdateCustomer').addEventListener('click', function () {
     var id = $('customerPick').value;
     var i = state.customers.findIndex(function (c) { return c.id === id; });
     if (i < 0) { alert('Pick the saved customer you want to update in the "Saved customer" list first.\n(To add a new one, use "Save as new customer".)'); return; }
     state.customers[i] = customerFromDraft(id);
-    save(); renderCustomers(); toast('Customer updated');
+    save(); renderCustomers(); toast('Customer updated, hourly rate $' + state.customers[i].rate);
   });
   $('btnDeleteCustomer').addEventListener('click', function () {
     var id = $('customerPick').value;
@@ -1288,7 +1320,7 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
     toast(boxes.length + ' line' + (boxes.length > 1 ? 's' : '') + ' added');
   }
   function newSvcLine(date, text, hours) {
-    return { id: uid(), date: date, by: state.settings.firm.by, text: text, hours: hours, rate: state.settings.firm.rate, nc: false };
+    return { id: uid(), date: date, by: state.settings.firm.by, text: text, hours: hours, rate: rateOf(state.draft), nc: false };
   }
   $('btnAddSvc').addEventListener('click', function () { addChecked('svc'); });
   $('btnAddExp').addEventListener('click', function () { addChecked('exp'); });
@@ -1343,7 +1375,7 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
   // New invoice that keeps the customer details now on screen (and the other kind of lines); the saved one stays as it was.
   function startNewFromCurrent(kind, saved) {
     var cur = state.draft, d = freshInvoice();
-    ['customerId', 'clientName', 'address', 'contact', 'matter', 'reference'].forEach(function (k) { d[k] = cur[k]; });
+    ['customerId', 'clientName', 'address', 'contact', 'matter', 'reference', 'rate'].forEach(function (k) { d[k] = cur[k]; });
     var other = kind === 'svc' ? 'expenses' : 'services';
     d[other] = cur[other].map(function (l) { var c = clone(l); c.id = uid(); return c; });
     d.invoiceNo = nextInvoiceNumber();
@@ -1464,7 +1496,7 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
     if (rv) {
       if (r.type === 'amount') { reduction = round2(rv); }
       else if (r.type === 'percent') { reduction = round2(labor * Math.min(rv, 100) / 100); redDetail = fmtNum(rv) + '%'; }
-      else { reduction = round2(rv * (r.rate !== '' && r.rate !== undefined ? num(r.rate) : num(firm.rate))); redDetail = fmtHours(rv) + ' hrs'; }
+      else { reduction = round2(rv * (r.rate !== '' && r.rate !== undefined ? num(r.rate) : rateOf(inv))); redDetail = fmtHours(rv) + ' hrs'; }
     }
     var total = round2(labor + exp);
     var prev = num(inv.prevBalance), pay = Math.abs(num(inv.payment));
@@ -1823,8 +1855,16 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
     data.exportedAt = new Date().toISOString();
     return new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' });
   }
+  // e.g. "Invoice backup Brian Lee 20261213_15-57.json" (":" is not allowed in Windows file names).
+  // The client is the one on the invoice that is open; the file still holds every client and invoice.
+  function backupFileName() {
+    var d = new Date();
+    var stamp = d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + '_' + pad(d.getHours()) + '-' + pad(d.getMinutes());
+    var who = safeName(String(state.draft.clientName || '').replace(/^(mr|mrs|ms|miss|dr)\.?\s+/i, ''), '');
+    return 'Invoice backup ' + (who ? who + ' ' : '') + stamp + '.json';
+  }
   $('btnBackup').addEventListener('click', function () {
-    downloadBlob(backupBlob(), 'InvoiceMaker_backup_' + todayISO() + '.json');
+    downloadBlob(backupBlob(), backupFileName());
     toast('Backup file saved to your Downloads');
   });
   $('btnRestore').addEventListener('click', function () { $('restoreFile').click(); });

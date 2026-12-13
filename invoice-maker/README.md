@@ -5,6 +5,9 @@ A single file, `InvoiceMaker.html`, that turns checked-off menu items into a PDF
 ## How to use
 1. Double-click `InvoiceMaker.html`. It opens in Chrome, Edge or Safari.
 2. **Step 1 – Customer:** pick a saved customer, or type a new one and click **★ Save as new customer**. The invoice # is filled in automatically.
+   - **Hourly rate:** each customer has an hourly rate, saved with the customer, so picking the customer brings the rate back.
+   - Changing the rate also changes the invoice's service lines that are still at the old rate. A line whose rate you changed by hand stays as it is.
+   - New customers start at the default rate in ⚙ Settings.
 3. **Step 2 – Services:** pick the date of the work, check the services, then click **Add checked**. Repeat for each date. Lines are kept in date order automatically, even if you add them out of order or change a date. Click ✎ on a menu item to rename it. The new name is kept for next time. **🗑 Delete all services** clears the lines. If the invoice was already saved, it asks first whether you're starting a new invoice (the saved one is kept) or clearing that invoice itself. To start fresh, you can also use **+ New invoice**.
 4. **Step 3 – Expenses:** add expenses the same way.
 5. **Step 4 – Totals:** enter the previous balance and any payment received. You can also add a reduction (hours, a dollar amount or a percent of labor).
@@ -39,7 +42,8 @@ Invoices/
 
 ## Saving and backups
 - Everything saves automatically in this browser on this computer: the menu, customers, saved invoices, letterhead, settings and the invoice in progress. You do **not** need to back up every time.
-- **Backup** makes one file with everything in it. Use it to move to another computer or browser, or as a safety copy every few weeks. **Restore** loads that file and replaces what's there.
+- **Backup** makes one file with everything in it, named like `Invoice backup Brian Lee 20261213_15-57.json`: the client of the invoice that's open, then the date and time. File names can't contain ":", so the time is written 15-57. The file still holds every client and invoice, not just that one.
+   Use it to move to another computer or browser, or as a safety copy every few weeks. **Restore** loads that file and replaces what's there.
 - Always open the file in the **same browser**.
 
 ## Letterhead
