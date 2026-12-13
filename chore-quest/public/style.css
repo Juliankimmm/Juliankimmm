@@ -466,3 +466,11 @@ html.tv :focus-visible, html.tv .kbd :focus { outline: none; }
 }
 html.tv .card:focus, html.tv .quest:focus, html.tv .reward .btn:focus { transform: scale(1.03); box-shadow: 0 12px 40px rgba(0,0,0,.45); }
 html.tv button.row:focus { background: var(--fill); }
+
+/* TV / Fire Stick: blur effects are expensive on streaming-stick GPUs, so use solid surfaces instead. */
+html.tv .navbar, html.tv .toast, html.tv .hud, html.tv .alert {
+  -webkit-backdrop-filter: none; backdrop-filter: none; background: var(--elevated);
+}
+html.tv .navbar { background: var(--surface); }
+html.tv .quest, html.tv .card { transition: none; }
+.kbd button.row:focus, html.tv button.row:focus-visible { outline-offset: -3px; border-radius: 10px; }

@@ -152,6 +152,32 @@ the screen awake, and reload automatically.
 Fire TV tip: **Settings → Display & Sounds → Screensaver → Start Time → Never** keeps the board up
 during the morning rush (Fully Kiosk's *Keep screen on* does this too).
 
+### Option D: a Fire TV Stick plugged into a monitor (a dedicated chore screen)
+If the TV is already busy (for example as a family calendar), a spare Fire TV Stick and any
+monitor with an **HDMI input** make a separate chore display. Set it up exactly like a TV, using
+Option A or B above, with these monitor-specific notes:
+
+- **Check the stick's software first** (Settings → My Fire TV → About), as described at the top of
+  this step. The 2025 Fire TV Stick 4K Select and the 2026 Fire TV Stick HD run **Vega OS**, so
+  Fully Kiosk won't install on them; use Silk. Older sticks (3rd gen, Lite, 4K, 4K Max) run Fire OS,
+  so Fully Kiosk works and is the better choice.
+- **Power it from the wall adapter that came with it,** not the monitor's USB port. Monitor USB ports
+  usually can't supply enough power, and the stick will show an "insufficient power" warning or reboot.
+- **Sound:** many monitors have no speakers. The app works fine silently, or pair a Bluetooth speaker
+  for the chime (Settings → Controllers & Bluetooth Devices → Other Bluetooth Devices).
+- **Remote:** the stick's remote works normally. Monitors usually don't support HDMI-CEC, though,
+  so the remote won't turn the monitor on and off or change its volume. Use the monitor's own power
+  schedule or button.
+- **Keep it awake:** set the screensaver to **Never** (Settings → Display & Sounds → Screensaver), and
+  in Fully Kiosk turn on *Keep Screen On*.
+- **Touch won't work:** even with a touchscreen monitor, the stick doesn't accept touch input. Kids
+  check off chores with the remote, or on a phone or tablet (both update the screen within seconds).
+- **Odd monitor shapes:** the stick sends a standard TV signal (1080p or 4K). Ultrawide and
+  1440p monitors will scale it or show black bars. A plain 1080p monitor looks best.
+- **HDCP:** if the monitor shows an HDCP warning, its HDMI port is too old for the stick. Most
+  monitors from the last ~10 years are fine.
+- **Older sticks:** `?tv=1` switches off blur effects, which keeps scrolling smooth on slower sticks.
+
 ### Option C: the Raspberry Pi drives the TV directly (works on any TV)
 Plug the Pi's HDMI into a spare HDMI port on the TV. The Pi then runs both the server *and* the
 display: install the desktop version of Raspberry Pi OS and auto-start
